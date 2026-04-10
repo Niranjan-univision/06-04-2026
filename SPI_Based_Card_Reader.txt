@@ -1,0 +1,105 @@
+# README: SPI SD Card Reader Integration via Buildroot
+
+This guide explains how to enable and test an SPI-based SD card reader using the built-in MMC-over-SPI drivers.
+
+---
+
+## 1. Device Tree (DTS) Modification
+
+To interface the SD card reader, you must define an `mmc-spi-slot` node as a child of your SPI controller. Below is a generic snippet. 
+
+> **Note:** Ensure your SPI controller (e.g., `&spi0`) is set to `status = "okay";`.
+
+```dts
+&spi0 {
+    status = "okay";
+
+    /* SD Card Slot Node */
+    mmc-slot@0 {
+        compatible = "mmc-spi-slot";
+        reg = <0>;                /* Chip Select 0 */
+        spi-max-frequency = <20000000>; /* 20MHz (adjust based on wiring) */
+        voltage-ranges = <3200 3400>;   /* 3.2V - 3.4V */
+        
+        /* Optional: Hardware detection pins */
+        /* gpios = <&pio 1 10 GPIO_ACTIVE_LOW>; // Example CD pin */
+    };
+};
+```
+
+### Required Kernel Configurations
+In your Buildroot `linux-menuconfig`, ensure the following are enabled:
+* `CONFIG_MMC=y`
+* `CONFIG_MMC_SPI=y`
+* `CONFIG_SPI=y`
+* `CONFIG_SPI_MASTER=y`
+
+---
+
+## 2. Hardware Verification
+Once the system boots, verify the kernel has recognized the device:
+
+1. **Check dmesg:**
+   ```bash
+   dmesg | grep mmc
+   ```
+   You should see output similar to: `mmc_spi spi0.0: SD Card detected`.
+
+2. **Check Device Node:**
+   ```bash
+   ls /dev/mmcblk*
+   ```
+   Typically, the card appears as `/dev/mmcblk0`.
+
+---
+
+## 3. Testing Steps
+
+### Test 1: File Creation and Mount
+We will format the card (if not already formatted), mount it, and write a test file.
+
+```bash
+# 1. Create a mount point
+mkdir -p /mnt/sdcard
+
+# 2. Format to FAT32 (Warning: Erases data)
+mkfs.vfat /dev/mmcblk0p1
+
+# 3. Mount the device
+mount /dev/mmcblk0p1 /mnt/sdcard
+
+# 4. Create a test file
+echo "SPI SD Card Test Data" > /mnt/sdcard/test.txt
+
+# 5. Verify file exists
+cat /mnt/sdcard/test.txt
+```
+
+### Test 2: Integrity Check using Checksum
+This test ensures that data written to the card is read back perfectly without corruption.
+
+```bash
+# 1. Generate a 10MB random file and calculate its initial checksum
+dd if=/dev/urandom of=original_data bs=1M count=10
+sha256sum original_data > original_hash.txt
+
+# 2. Copy the file to the SD card
+cp original_data /mnt/sdcard/copy_data
+
+# 3. Flush the write buffer to ensure it's physically on the disk
+sync
+
+# 4. Calculate checksum of the file on the SD card
+sha256sum /mnt/sdcard/copy_data > copy_hash.txt
+
+# 5. Compare the results
+diff original_hash.txt copy_hash.txt
+
+# If there is no output from 'diff', the checksums match and the hardware is stable.
+```
+
+---
+
+## 4. Troubleshooting
+* **Frequency:** If you see "CRC errors" in `dmesg`, lower the `spi-max-frequency` in the DTS to `5000000` (5MHz).
+* **Voltage:** Ensure your level shifters are correct if using a 5V MCU with a 3.3V SD card.
